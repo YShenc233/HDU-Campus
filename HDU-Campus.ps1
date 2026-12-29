@@ -20,7 +20,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading.Tasks;
 using System.Windows.Markup;
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
 [assembly: System.Reflection.AssemblyProduct("HDU Campus")]
 [assembly: System.Reflection.AssemblyTitle("杭电校园网")]
 
@@ -374,7 +374,7 @@ public static class HDUCampus {
             original=hadSaved?Load()[0]:"";
             user.Text=original;pass.Clear();
             dynamic t=HDUCampus.OwnTask(Scheduler().GetFolder("\\"));
-            if(t!=null&&t.Enabled&&!String.Equals((string)t.Definition.Actions.Item(1).Path,Exe,StringComparison.OrdinalIgnoreCase))t=Install(HDUCampus.HasStartup(t));
+            if(t!=null&&t.Enabled&&!String.Equals((string)t.Definition.Actions.Item(1).Path,Exe,StringComparison.OrdinalIgnoreCase))t=HDUCampus.Install((bool)HDUCampus.HasStartup(t));
             ShowSchedule(t);ready=true;Sync();
         }
         async Task<string> Lookup(){
