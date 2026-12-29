@@ -1,0 +1,10 @@
+*.exe
+*.dpapi
+*.log
+*.flag
+*.new
+*.txt
+design/brief.json
+design/board.html
+design/screen2.png
+design/screen3.png
