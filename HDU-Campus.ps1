@@ -20,7 +20,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading.Tasks;
 using System.Windows.Markup;
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly: System.Reflection.AssemblyProduct("HDU Campus")]
 [assembly: System.Reflection.AssemblyTitle("杭电校园网")]
 
@@ -153,7 +153,7 @@ public static class HDUCampus {
     static string Classify(Dictionary<string,object> reply){
         string err=Get(reply,"error"), code=Get(reply,"ecode"), msg=Get(reply,"error_msg"), success=Get(reply,"suc_msg");
         detail=Regex.IsMatch(code,@"^E\d{4}$")?"（"+code+"）":"";
-        if((err+" "+success+" "+msg+" "+Get(reply,"res")).Contains("already_online"))return "already";
+        if(code=="E2620"||Regex.IsMatch(err+" "+success+" "+msg+" "+Get(reply,"res"),@"already[ _]online|已经在线",RegexOptions.IgnoreCase))return "already";
         if(err=="ok" && (success=="login_ok"||success=="") && (code==""||code=="E0000"||code=="0") && (msg==""||msg=="ok"))return "accepted";
         if(Regex.IsMatch(err+" "+msg,@"password_error|username_error|invalid_password|password is incorrect|用户名或密码错误|帐号或密码错误|账号或密码错误|密码错误|密码不正确",RegexOptions.IgnoreCase))return "credentials";
         return "unconfirmed";
@@ -205,6 +205,7 @@ public static class HDUCampus {
                     if(n<2)Thread.Sleep(2500);
                 }
                 if(state=="online"&&!explicitCheck)return Report(0,"当前已在线，本次没有验证密码。"+(File.Exists(Hold)?"自动重试已暂停。":""));
+                if(state=="unknown"&&explicitCheck)return 10;
                 if(state!="offline"&&state!="online")return Report(5,"学校未返回明确的在线状态，未提交密码。");
                 if(once==null&&!File.Exists(Cred))return Report(2,"未保存账号密码，无法自动登录。");
                 if(once==null&&File.Exists(Hold))return Report(3,"上次认证未通过或未收到结果，已暂停提交。请核对后重新填写。");
@@ -214,7 +215,11 @@ public static class HDUCampus {
                 if(state=="online")return 10;
                 string answer=Authenticate(secret[0],secret[1],once==null);
                 if(answer=="credentials")return Report(3,"学校拒绝了这组账号和密码"+detail+"。请核对后重新填写。");
-                if(answer=="already"){if(once==null)File.Delete(Hold);return Report(4,"学校只确认当前已在线，没有确认新密码。请再次手动验证，使用杭电自助服务核对。无需断网。");}
+                if(answer=="already"){
+                    if(once==null)File.Delete(Hold);
+                    if(explicitCheck)return 10;
+                    return Report(4,"认证接口提示已在线"+detail+"，本次未核验密码。请点「验证一次」单独核对密码。");
+                }
                 if(answer!="accepted")return Report(4,"学校未确认登录成功"+detail+"。密码是否正确未知。"+(once==null?"已暂停重试。":""));
                 stage="复查在线状态";
                 if(once==null)File.Delete(Hold);
@@ -450,7 +455,7 @@ public static class HDUCampus {
             if(!busy){
                 string message=editing?(SaveOn?"待验证 · 成功后仅保存在本机":"仅本次验证，不保存密码"):hadSaved&&!SaveOn?"应用后将清除本地凭据":LastProof();
                 Hint(message,!editing&&message.StartsWith("上次验证通过"));
-                if(UsingStored&&!changed&&!File.Exists(Hold)&&!message.Contains("验证通过"))verify.Visibility=Visibility.Visible;
+                if(UsingStored&&!changed)verify.Visibility=Visibility.Visible;
             }else Hint(submitted?"正在提交认证…":"正在查询校园网状态…");
         }
         void Busy(bool v){
@@ -503,7 +508,7 @@ public static class HDUCampus {
                     FontFamily=new FontFamily("Microsoft YaHei UI"),FontSize=14,Background=ColorOf("#F4F3EE"),Foreground=ColorOf("#212421")};
                 var stack=new StackPanel{Width=348,Margin=new Thickness(22)};
                 dialog.Content=stack;
-                stack.Children.Add(new TextBlock{Text="已在线，验证一次密码",FontSize=19,FontWeight=FontWeights.Bold});
+                stack.Children.Add(new TextBlock{Text="验证校园网账号和密码",FontSize=19,FontWeight=FontWeights.Bold});
                 stack.Children.Add(new TextBlock{Text="填写图形验证码后，助手会将这组账号和密码提交到杭电自助服务。不会主动注销校园网。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,6)});
                 stack.Children.Add(new TextBlock{Text="https://login.hdu.edu.cn:8800/",Foreground=ColorOf("#185641")});
                 var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,16,0,16)};
@@ -532,7 +537,12 @@ public static class HDUCampus {
                 string answer=code.Text.Trim();code.Clear();submitted=true;Hint("正在核对账号和密码…");
                 string result=await Task.Run(()=>session.Submit(account,password,answer));
                 if(result=="ok"){
-                    if(saved)MarkProof();
+                    if(saved){
+                        var currentPair=Load();
+                        if(currentPair[0]!=account||currentPair[1]!=password){report="保存的凭据已变更，请重新验证。";return false;}
+                        File.Delete(Hold);
+                        MarkProof();
+                    }
                     Record("杭电自助服务已确认账号密码。");return true;
                 }
                 if(result=="rejected"){
@@ -550,7 +560,7 @@ public static class HDUCampus {
             string name=user.Text.Trim(),pw=pass.Password;
             bool keep=SaveOn,boot=BootOn,change=hadSaved!=keep||hadStartup!=boot;
             bool fresh=pw.Length!=0;
-            if(manual&&(!UsingStored||!keep||change||File.Exists(Hold)))return;
+            if(manual&&(!UsingStored||!keep||change))return;
             if(current=="offline"&&!UsingStored&&!editing&&!SaveOn&&!hadSaved&&!change){Hint("请先输入校园网账号和密码");user.Focus();return;}
             if((fresh||keep||editing)&&!Regex.IsMatch(name,@"^[a-zA-Z0-9._@+-]{1,100}$")){
                 Hint("请核对校园网账号");user.Focus();return;
@@ -568,7 +578,7 @@ public static class HDUCampus {
                     ReadSettings();
                 }
                 string[] once=fresh?new string[]{name,pw}:null;
-                int result=await Task.Run(()=>Run(once,manual||fresh));
+                int result=manual?10:await Task.Run(()=>Run(once,fresh));
                 bool viaService=result==10;
                 if(viaService){
                     string[] pair=once??Load();
@@ -586,13 +596,12 @@ public static class HDUCampus {
                 Busy(false);
                 if(result==0&&verified){
                     Hint(keep?LastProof():"本次验证通过 · 未保存",true);
-                    Find<Button>("Verify").Visibility=Visibility.Collapsed;
                     if(fresh||manual)Tell((viaService?"杭电自助服务已验证账号和密码。未更改当前上网会话。":"校园网认证通过，已确认本机使用该账号在线。")+(keep?"\n账号密码已加密保存在这台电脑上。":"\n本次没有保存密码。"));
                 }else if(result==0){
                     if(!change)Tell("校园网已在线，本次没有重复提交密码。");
                 }else if(result==2){Hint("未保存密码，请输入后登录");user.Focus();}
                 else {
-                    if(fresh||manual)Hint(result==3?"账号或密码未通过验证":"未能确认密码，请查看提示");
+                    if(fresh||manual)Hint(result==3||outcome.Contains("拒绝")?"账号或密码未通过验证":"未能确认密码，请查看提示");
                     Tell(outcome+(fresh?"\n新输入的账号和密码未保存。":""));
                 }
             }catch(Exception ex){
@@ -811,7 +820,7 @@ public static class HDUCampus {
 <Ellipse Canvas.Left=""26"" Canvas.Top=""335"" Width=""13"" Height=""13"" Stroke=""#26553D"" StrokeThickness=""1.3""/>
 <Path x:Name=""ProofIcon"" Canvas.Left=""26"" Canvas.Top=""335"" Stroke=""#26553D"" StrokeThickness=""1.3"" Data=""M6.5 3v1 M6.5 6v4""/>
 <TextBlock x:Name=""Proof"" Canvas.Left=""48"" Canvas.Top=""332"" Width=""314"" FontFamily=""Consolas, Noto Sans SC, Microsoft YaHei UI"" FontSize=""13"" Foreground=""#434D43"" Text=""正在读取设置"" TextTrimming=""CharacterEllipsis""/>
-<Button x:Name=""Verify"" Canvas.Left=""369"" Canvas.Top=""325"" Width=""86"" Height=""32"" Foreground=""#155C42"" FontSize=""13"" FontWeight=""SemiBold"" TabIndex=""3"" Content=""验证一次"" ToolTip=""使用本地保存的账号密码尝试一次认证，不主动断网。"" Visibility=""Collapsed""/>
+<Button x:Name=""Verify"" Canvas.Left=""369"" Canvas.Top=""325"" Width=""86"" Height=""32"" Foreground=""#155C42"" FontSize=""13"" FontWeight=""SemiBold"" TabIndex=""3"" Content=""验证一次"" ToolTip=""通过杭电自助服务验证已保存的密码，不主动断网。"" Visibility=""Collapsed""/>
 <CheckBox x:Name=""Remember"" Canvas.Left=""25"" Canvas.Top=""379"" Width=""301"" Height=""50"" TabIndex=""4"" AutomationProperties.Name=""保存账号密码（本地）"">
     <TextBlock>保存账号密码<Run Foreground=""#185641"" FontWeight=""Bold"">（本地）</Run></TextBlock>
 </CheckBox>
